@@ -1,6 +1,5 @@
 <resources>
     <string name="app_name">demotv</string>
-    <string name="live_config_retry">未找到有效的频道配置，请将 channels.json 放入应用目录后按确定键重试</string>
     <string name="live_loading">正在加载%1$s直播…</string>
     <string name="live_retry">未能加载%1$s直播，按确定键重试</string>
     <string name="channel_list_title">频道列表</string>

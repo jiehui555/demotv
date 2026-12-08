@@ -19,7 +19,7 @@
 - 播放画面中按确定键不做任何操作，避免误触网页播放器暂停
 - ← / → 调节系统媒体音量，并显示系统音量条
 - 加载失败或超过 30 秒显示重试按钮，按确定键重试
-- 频道清单在运行时从设备上的 `channels.json` 读取，不打进 APK
+- 频道列表直接写在代码里（内置 3 个频道），修改后重新构建安装即可
 
 ## 环境要求
 
@@ -40,42 +40,20 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 推送到 GitHub 后，GitHub Actions 会自动构建 Debug APK（工作流见 [.github/workflows/build.yml](.github/workflows/build.yml)）。进入仓库的 Actions 页面，打开对应的运行记录，在 Artifacts 中下载 `demotv-debug-apk`。也可以在 Actions 页面手动触发一次构建。
 
-## 配置频道
+## 修改频道
 
-应用从设备上的应用外部私有目录读取频道清单：
+频道列表直接写在 [MainActivity.kt](app/src/main/java/com/jiehui555/demotv/MainActivity.kt) 的 `channels` 中：
 
-```
-/sdcard/Android/data/com.jiehui555.demotv/files/channels.json
-```
-
-该目录由应用首次启动时自动创建。文件为 JSON 数组，每项包含 `name` 和 `url`：
-
-```json
-[
-  { "name": "频道名称", "url": "https://example.invalid/channel-1" },
-  { "name": "另一个频道", "url": "https://example.invalid/channel-2" }
-]
+```kotlin
+private val channels = listOf(
+    Channel("广东卫视", "https://www.gdtv.cn/tvChannelDetail/43".toUri()),
+    Channel("广东珠江", "https://www.gdtv.cn/tvChannelDetail/44".toUri()),
+    Channel("大湾区卫视", "https://www.gdtv.cn/tvChannelDetail/51".toUri()),
+)
 ```
 
-规则：
-
-- 至少需要一个频道；任意一项不合法（名称为空、不是 https、地址含空白字符等），整份清单视为无效
-- 无效或缺失时，应用提示「未找到有效的频道配置」，按遥控器确定键可重新读取
-- 推送后无需重装，回到应用按确定键重试即可
-
-<p align="center">
-  <img src="docs/screenshots/config-missing.png" width="60%" alt="缺少频道配置提示">
-</p>
-
-推送示例（模拟器 / 可访问 `Android/data` 的设备）：
-
-```bash
-adb push channels.json /sdcard/Android/data/com.jiehui555.demotv/files/channels.json
-```
-
-部分 Android 11+ 电视盒子限制 adb 访问 `Android/data`，可改用文件管理器将文件拷入同一目录。
-
-仓库自带 [channels.example.json](channels.example.json) 作为格式示例，其中的地址均为虚构占位（`example.invalid`）。
+- 地址需要是 https 的直播页面
+- 修改后重新构建安装即可，设备上不需要放任何配置文件
 
 ## 遥控器按键
 
@@ -101,16 +79,14 @@ adb push channels.json /sdcard/Android/data/com.jiehui555.demotv/files/channels.
 ## 项目结构
 
 ```
-app/src/main/java/com/jiehui555/demotv/MainActivity.kt   # 播放、遮罩、抽屉、按键处理
+app/src/main/java/com/jiehui555/demotv/MainActivity.kt   # 播放、遮罩、抽屉、频道列表、按键处理
 app/src/main/res/layout/channel_drawer.xml               # 左侧频道抽屉
 app/src/main/res/layout/channel_row.xml                  # 抽屉中的频道行
 app/src/main/res/values/strings.xml                      # 界面文案
-channels.example.json                                    # 频道清单示例（占位地址）
 docs/screenshots/                                        # README 截图
 ```
 
-## 隐私说明
+## 说明
 
-- 本仓库的源码与示例配置不包含任何真实频道地址，示例使用虚构占位（`example.invalid`）
-- 真实的 `channels.json` 已被 `.gitignore` 排除，仅保留在本地和设备上
+- 这是一个个人使用的小项目，频道地址直接写在源码中，随源码和 APK 一起公开
 - README 截图取自实际运行画面，可能包含电视台台标与水印

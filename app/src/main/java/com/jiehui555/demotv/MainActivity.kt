@@ -24,42 +24,20 @@ import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import org.json.JSONArray
-import org.json.JSONException
 import org.json.JSONObject
-import java.io.File
-import java.io.IOException
 
 private class Channel(val name: String, val page: Uri) {
     fun matches(uri: Uri) = uri.scheme == page.scheme && uri.encodedAuthority == page.encodedAuthority &&
         uri.encodedPath == page.encodedPath && uri.encodedQuery == page.encodedQuery
-
-    companion object {
-        fun load(directory: File?): List<Channel> {
-            if (directory == null) return emptyList()
-            return try {
-                val entries = JSONArray(File(directory, "channels.json").readText())
-                buildList {
-                    for (index in 0 until entries.length()) {
-                        val entry = entries.getJSONObject(index)
-                        val name = (entry.opt("name") as? String)?.trim().orEmpty()
-                        val url = entry.opt("url") as? String ?: return emptyList()
-                        val page = url.trim().toUri()
-                        if (name.isEmpty() || page.scheme != "https" || page.host.isNullOrBlank() ||
-                            page.userInfo != null || url.any { it.isWhitespace() || it == '\\' }) return emptyList()
-                        add(Channel(name, page))
-                    }
-                }
-            } catch (_: IOException) {
-                emptyList()
-            } catch (_: JSONException) {
-                emptyList()
-            }
-        }
-    }
 }
 
 private const val PLAYER_TIMEOUT_MS = 30_000L
+
+private val channels = listOf(
+    Channel("广东卫视", "https://www.gdtv.cn/tvChannelDetail/43".toUri()),
+    Channel("广东珠江", "https://www.gdtv.cn/tvChannelDetail/44".toUri()),
+    Channel("大湾区卫视", "https://www.gdtv.cn/tvChannelDetail/51".toUri()),
+)
 
 class MainActivity : ComponentActivity() {
     private lateinit var screen: FrameLayout
@@ -73,7 +51,6 @@ class MainActivity : ComponentActivity() {
     private val drawerBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = closeDrawer()
     }
-    private var channels: List<Channel> = emptyList()
     private var channelIndex = 0
     private var loadId = 0L
     private val loadTimeout = Runnable { finishLoading(loadId, false) }
@@ -122,7 +99,7 @@ class MainActivity : ComponentActivity() {
         retry = Button(this).apply {
             isAllCaps = false
             visibility = View.GONE
-            setOnClickListener { loadChannels() }
+            setOnClickListener { openLivePage() }
         }
         cover.addView(loading, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         cover.addView(retry, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
@@ -138,7 +115,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openDrawer() {
-        if (channels.isEmpty()) return
         channelRows.removeAllViews()
         channels.forEachIndexed { index, channel ->
             val row = layoutInflater.inflate(R.layout.channel_row, channelRows, false)
@@ -172,21 +148,6 @@ class MainActivity : ComponentActivity() {
             cover.isShown -> cover.requestFocus()
             else -> webView.requestFocus()
         }
-    }
-
-    private fun loadChannels() {
-        channels = Channel.load(getExternalFilesDir(null))
-        if (channels.isEmpty()) {
-            cover.visibility = View.VISIBLE
-            loading.visibility = View.GONE
-            webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            retry.setText(R.string.live_config_retry)
-            retry.visibility = View.VISIBLE
-            retry.requestFocus()
-            return
-        }
-        channelIndex = channelIndex.coerceAtMost(channels.lastIndex)
-        openLivePage()
     }
 
     private fun openLivePage() {
@@ -289,7 +250,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         webView.onResume()
-        loadChannels()
+        openLivePage()
     }
 
     override fun onStop() {
