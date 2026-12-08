@@ -27,7 +27,8 @@
         var style = document.createElement('style');
         style.id = 'demotv-player-style';
         style.textContent = '#J_prismPlayer { position:fixed !important; top:0 !important; left:0 !important; width:100vw !important; height:100vh !important; z-index:2147483647 !important; background:black; }' +
-            '#J_prismPlayer video { width:100% !important; height:100% !important; object-fit:contain !important; }';
+            '#J_prismPlayer video { width:100% !important; height:100% !important; object-fit:contain !important; }' +
+            '#J_prismPlayer .prism-controlbar { display:none !important; }';
         document.head.appendChild(style);
     }
 
