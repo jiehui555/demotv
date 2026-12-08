@@ -174,6 +174,12 @@ class MainActivity : ComponentActivity() {
         setContentView(screen)
     }
 
+    private fun switchChannel(index: Int) {
+        if (index == channelIndex) return
+        channelIndex = index
+        if (extensionReady) openLivePage()
+    }
+
     private fun openDrawer() {
         channelRows.removeAllViews()
         channels.forEachIndexed { index, channel ->
@@ -184,10 +190,7 @@ class MainActivity : ComponentActivity() {
             row.contentDescription = if (current) getString(R.string.channel_current_description, channel.name) else channel.name
             row.setOnClickListener {
                 closeDrawer()
-                if (index != channelIndex) {
-                    channelIndex = index
-                    openLivePage()
-                }
+                switchChannel(index)
             }
             channelRows.addView(row)
         }
@@ -286,14 +289,10 @@ class MainActivity : ComponentActivity() {
     private fun handleRemoteKey(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
             if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
-                if (!drawer.isShown) {
-                    openDrawer()
-                } else {
-                    val step = if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
-                    val focused = channelRows.indexOfChild(channelRows.focusedChild)
-                    val next = (focused + step + channels.size) % channels.size
-                    channelRows.getChildAt(next).requestFocus()
-                }
+                val step = if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
+                val index = if (drawer.isShown) channelRows.indexOfChild(channelRows.focusedChild) else channelIndex
+                val next = (index + step + channels.size) % channels.size
+                if (drawer.isShown) channelRows.getChildAt(next).requestFocus() else switchChannel(next)
             }
             return true
         }
@@ -308,9 +307,14 @@ class MainActivity : ComponentActivity() {
             }
             return true
         }
-        if (drawer.isShown || cover.isShown) return false
-        // Swallow confirm on the playing page so the player cannot toggle pause.
-        return event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER
+        if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER ||
+            event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+        ) {
+            if (drawer.isShown || retry.isShown) return false
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) openDrawer()
+            return true
+        }
+        return false
     }
 
     override fun onStart() {
