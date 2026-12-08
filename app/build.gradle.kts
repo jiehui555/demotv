@@ -19,13 +19,21 @@ android {
     // omni 构件缺 x86；x86 构件与 omni 的 omni.ja/类混用会在启动时崩溃，只能各自成包
     flavorDimensions += "arch"
     productFlavors {
-        create("omni") {
+        create("armv7") {
             dimension = "arch"
-            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+            ndk { abiFilters += "armeabi-v7a" }
+        }
+        create("arm64") {
+            dimension = "arch"
+            ndk { abiFilters += "arm64-v8a" }
         }
         create("x86") {
             dimension = "arch"
             ndk { abiFilters += "x86" }
+        }
+        create("x86_64") {
+            dimension = "arch"
+            ndk { abiFilters += "x86_64" }
         }
     }
 
@@ -46,6 +54,8 @@ android {
 dependencies {
     implementation(libs.androidx.activity)
     implementation(libs.androidx.core.ktx)
-    "omniImplementation"(libs.geckoview)
+    "armv7Implementation"(libs.geckoview)
+    "arm64Implementation"(libs.geckoview)
     "x86Implementation"(libs.geckoviewx86)
+    "x86_64Implementation"(libs.geckoview)
 }

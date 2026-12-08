@@ -24,35 +24,39 @@
 ## 环境要求
 
 - Android Studio（AGP 9.5.0，Kotlin 2.2.10）
-- minSdk 24，targetSdk 37
+- 四种 APK 最低都支持 Android 7.0（minSdk 24），targetSdk 37
 - TV 模拟器或电视盒子（应用声明了 `LEANBACK_LAUNCHER`，同时保留普通桌面入口）
-- 浏览器内核使用 GeckoView 144（Mozilla 官方 maven 仓库），不依赖系统 WebView，因此 Android 7 等老系统上也能正常解码 H.264
-- 官方 omni 构件只含 armv7 / arm64 / x86_64，x86 由另一个构件单独打包，两者不能混用，所以按 flavor 分别出包
+- 四种架构都使用 GeckoView 144，不依赖系统 WebView；x86 使用 Mozilla 的 x86 专用构件，其余三种从官方 omni 构件中只打包对应架构的原生库
 
-## 构建与安装
+## 选择 APK
+
+按**电视系统支持的架构**选包，不按 Android 版本选。即使电视芯片是 64 位，装的也可能是 32 位系统。连接设备后运行 `adb shell getprop ro.product.cpu.abilist`，按输出中第一个能在下表找到的架构选择：
+
+| 系统架构（ABI） | 常见设备 | Actions 下载项 | Android Studio 构建变体 |
+| --- | --- | --- | --- |
+| `armeabi-v7a` | 32 位 ARM 电视 / 盒子 | `demotv-armeabi-v7a-debug` | `armv7Debug` |
+| `arm64-v8a` | 64 位 ARM 电视 / 盒子 | `demotv-arm64-v8a-debug` | `arm64Debug` |
+| `x86` | 32 位 Intel 设备 / 模拟器 | `demotv-x86-debug` | `x86Debug` |
+| `x86_64` | 64 位 Intel / AMD 设备或模拟器 | `demotv-x86_64-debug` | `x86_64Debug` |
+
+## 自动构建
+
+每次推送到 GitHub，或在 Actions 手动运行 [Build APK](.github/workflows/build.yml)，都会构建四个 Debug APK。在对应运行记录的 **Artifacts** 中只下载上表匹配的一项，解压后即可安装其中的 APK。
+
+## 本地构建与安装
 
 ```bash
 ./gradlew :app:assembleDebug
 ```
 
-会生成两个 APK，按设备 CPU 架构选择：
-
-| 设备 | APK | 体积 |
-| --- | --- | --- |
-| arm64 / armv7 电视盒子，x86_64 设备 | `app/build/outputs/apk/omni/debug/app-omni-debug.apk` | 约 510MB |
-| x86 模拟器 / x86 设备 | `app/build/outputs/apk/x86/debug/app-x86-debug.apk` | 约 227MB |
+四个 APK 分别位于 `app/build/outputs/apk/<flavor>/debug/`。例如只构建并安装 32 位 ARM 电视版：
 
 ```bash
-adb install -r app/build/outputs/apk/x86/debug/app-x86-debug.apk
+./gradlew :app:assembleArmv7Debug
+adb install -r app/build/outputs/apk/armv7/debug/app-armv7-debug.apk
 ```
 
-分成两个包是因为官方 omni 构件只含 armv7 / arm64 / x86_64 的原生库，x86 要换成单独构件；把 x86 原生库混进 omni 包会在启动时崩溃，所以两者各自出包。
-
-也可以直接在 Android Studio 中选择模拟器或设备运行 `app`。注意先在 **Build → Select Build Variant** 里选对 flavor：x86 模拟器选 `x86Debug`，真机（arm 盒子）选 `omniDebug`，否则会提示 APK 与设备架构不匹配。
-
-## 自动构建
-
-推送到 GitHub 后，GitHub Actions 会自动构建 Debug APK（工作流见 [.github/workflows/build.yml](.github/workflows/build.yml)）。进入仓库的 Actions 页面，打开对应的运行记录，在 Artifacts 中下载 `demotv-debug-apk`，里面有上面两个 APK。也可以在 Actions 页面手动触发一次构建。
+在 Android Studio 中运行时，先在 **Build → Select Build Variant** 选择上表对应的构建变体。
 
 ## 修改频道
 
