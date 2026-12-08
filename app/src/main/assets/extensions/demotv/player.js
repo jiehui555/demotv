@@ -2,6 +2,25 @@
     if (window.__demotvPlayer) return;
     window.__demotvPlayer = true;
     var reported = false;
+    var stalled = false;
+    var tracked = null;
+    var STALL_MS = 15000;
+
+    function trackFrames(video) {
+        if (video === tracked) return;
+        tracked = video;
+        window.__demotvFrameAt = Date.now();
+        if (!video.requestVideoFrameCallback) return;
+        function onFrame() {
+            window.__demotvFrameAt = Date.now();
+            video.requestVideoFrameCallback(onFrame);
+        }
+        video.requestVideoFrameCallback(onFrame);
+    }
+
+    function lastFrameAt() {
+        return window.__demotvFrameAt || Date.now();
+    }
 
     function addStyle() {
         if (!document.head || document.getElementById('demotv-player-style')) return;
@@ -66,6 +85,16 @@
         }
     }
 
+    function reportStall() {
+        if (stalled) return;
+        stalled = true;
+        browser.runtime.sendMessage({ stall: true });
+    }
+
+    function checkStall() {
+        if (Date.now() - lastFrameAt() >= STALL_MS) reportStall();
+    }
+
     function tick() {
         addStyle();
         var video = document.querySelector('#J_prismPlayer video');
@@ -76,10 +105,11 @@
             if (!reported && isReady(video)) {
                 reported = true;
                 browser.runtime.sendMessage({ ready: true });
-                return;
             }
+            if (reported) trackFrames(video);
             if (video.paused) tryPlay(video);
         }
+        if (reported && !stalled) checkStall();
         setTimeout(tick, 200);
     }
 

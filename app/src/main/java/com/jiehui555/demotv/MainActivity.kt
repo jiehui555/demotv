@@ -14,17 +14,16 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
-import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebRequestError
 
 private class Channel(val name: String, val page: Uri) {
@@ -34,9 +33,6 @@ private class Channel(val name: String, val page: Uri) {
 
 private const val PLAYER_TIMEOUT_MS = 30_000L
 private const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:144.0) Gecko/20100101 Firefox/144.0"
-private const val EXTENSION_URI = "resource://android/assets/extensions/demotv/"
-// GeckoView 内置原生消息通道的名称固定为 browser
-private const val MESSAGING_NAME = "browser"
 
 private val channels = listOf(
     Channel("广东卫视", "https://www.gdtv.cn/tvChannelDetail/43".toUri()),
@@ -62,8 +58,12 @@ class MainActivity : ComponentActivity() {
     private var channelIndex = 0
     private var loadId = 0L
     private var extensionReady = false
+    private var extensionInstalled = false
     private var started = false
     private val loadTimeout = Runnable { finishLoading(loadId, false) }
+    private val playerReadyListener: (Long) -> Unit = { id -> finishLoading(id, true) }
+    private val playerStallListener: () -> Unit = { recoverFromStall() }
+    private val demotvApp: DemotvApplication get() = application as DemotvApplication
 
     private val navigationDelegate = object : GeckoSession.NavigationDelegate {
         override fun onLoadRequest(
@@ -103,19 +103,6 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private val portDelegate = object : WebExtension.PortDelegate {
-        override fun onPortMessage(message: Any, port: WebExtension.Port) {
-            val json = message as? JSONObject ?: return
-            if (json.optBoolean("ready")) runOnUiThread { finishLoading(loadId, true) }
-        }
-    }
-
-    private val messageDelegate = object : WebExtension.MessageDelegate {
-        override fun onConnect(port: WebExtension.Port) {
-            port.setDelegate(portDelegate)
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         audioManager = getSystemService(AudioManager::class.java)
@@ -130,24 +117,21 @@ class MainActivity : ComponentActivity() {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean =
                 handleRemoteKey(event) || super.dispatchKeyEvent(event)
         }.apply { setBackgroundColor(Color.BLACK) }
-        geckoRuntime = GeckoRuntime.create(this)
+        val app = demotvApp
+        geckoRuntime = app.geckoRuntime
         geckoSession = GeckoSession()
         geckoSession.settings.userAgentOverride = DESKTOP_UA
         geckoSession.navigationDelegate = navigationDelegate
         geckoSession.permissionDelegate = permissionDelegate
         geckoSession.open(geckoRuntime)
-        geckoRuntime.webExtensionController.installBuiltIn(EXTENSION_URI).accept(
-            { extension ->
-                extension?.setMessageDelegate(messageDelegate, MESSAGING_NAME)
-                extensionReady = true
-                if (started) openLivePage()
-            },
-            { error ->
-                android.util.Log.w("demotv", "extension install failed", error)
-                extensionReady = true
-                if (started) openLivePage()
-            },
-        )
+        app.onPlayerReady = playerReadyListener
+        app.onPlayerStall = playerStallListener
+        app.ensurePlayerExtension { installed ->
+            if (isDestroyed) return@ensurePlayerExtension
+            extensionReady = true
+            extensionInstalled = installed
+            if (started) openLivePage()
+        }
         geckoView = GeckoView(this).apply {
             setBackgroundColor(Color.BLACK)
             isFocusableInTouchMode = true
@@ -166,7 +150,16 @@ class MainActivity : ComponentActivity() {
         retry = Button(this).apply {
             isAllCaps = false
             visibility = View.GONE
-            setOnClickListener { openLivePage() }
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.retry_button_background)
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            stateListAnimator = null
+            minWidth = 0
+            minHeight = 0
+            val padH = (28 * resources.displayMetrics.density).toInt()
+            val padV = (12 * resources.displayMetrics.density).toInt()
+            setPadding(padH, padV, padH, padV)
+            setOnClickListener { retryLoad() }
         }
         cover.addView(loading, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         cover.addView(retry, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
@@ -218,10 +211,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openLivePage() {
+        if (!extensionInstalled) {
+            showLoadFailure()
+            return
+        }
         val channel = channels[channelIndex]
         val channelName = channel.name
         val id = ++loadId
         currentChannel = channel
+        demotvApp.beginPlayerLoad(id)
         cover.removeCallbacks(loadTimeout)
         loading.text = getString(R.string.live_loading, channelName)
         retry.text = getString(R.string.live_retry, channelName)
@@ -229,17 +227,51 @@ class MainActivity : ComponentActivity() {
         retry.visibility = View.GONE
         cover.visibility = View.VISIBLE
         geckoView.isFocusable = false
-        cover.requestFocus()
+        if (!drawer.isShown) cover.requestFocus()
         geckoView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         cover.postDelayed(loadTimeout, PLAYER_TIMEOUT_MS)
         geckoSession.loadUri(channel.page.toString())
     }
 
-    private fun finishLoading(id: Long, ready: Boolean) {
-        if (id != loadId) return
+    private fun retryLoad() {
+        if (extensionInstalled) {
+            openLivePage()
+            return
+        }
+        loading.text = getString(R.string.live_loading, channels[channelIndex].name)
+        loading.visibility = View.VISIBLE
+        retry.visibility = View.GONE
+        cover.visibility = View.VISIBLE
+        demotvApp.ensurePlayerExtension { installed ->
+            if (isDestroyed) return@ensurePlayerExtension
+            extensionReady = true
+            extensionInstalled = installed
+            if (installed) openLivePage() else showLoadFailure()
+        }
+    }
+
+    private fun recoverFromStall() {
+        if (!started || cover.isShown) return
+        openLivePage()
+    }
+
+    private fun showLoadFailure() {
         ++loadId
         cover.removeCallbacks(loadTimeout)
+        geckoSession.loadUri("about:blank")
+        loading.visibility = View.GONE
+        retry.text = getString(R.string.live_retry, channels[channelIndex].name)
+        retry.visibility = View.VISIBLE
+        cover.visibility = View.VISIBLE
+        geckoView.isFocusable = false
+        if (!drawer.isShown) retry.requestFocus()
+    }
+
+    private fun finishLoading(id: Long, ready: Boolean) {
+        if (id != loadId) return
         if (ready) {
+            ++loadId
+            cover.removeCallbacks(loadTimeout)
             cover.visibility = View.GONE
             geckoView.isFocusableInTouchMode = true
             if (!drawer.isShown) {
@@ -247,10 +279,7 @@ class MainActivity : ComponentActivity() {
                 geckoView.requestFocus()
             }
         } else {
-            geckoSession.loadUri("about:blank")
-            loading.visibility = View.GONE
-            retry.visibility = View.VISIBLE
-            if (!drawer.isShown) retry.requestFocus()
+            showLoadFailure()
         }
     }
 
@@ -300,6 +329,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (demotvApp.onPlayerReady === playerReadyListener) demotvApp.onPlayerReady = null
+        if (demotvApp.onPlayerStall === playerStallListener) demotvApp.onPlayerStall = null
         screen.removeView(geckoView)
         geckoView.releaseSession()
         geckoSession.close()
