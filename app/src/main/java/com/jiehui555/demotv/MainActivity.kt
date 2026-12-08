@@ -15,8 +15,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -63,6 +65,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var cover: FrameLayout
     private lateinit var loading: TextView
     private lateinit var retry: Button
+    private lateinit var drawer: View
+    private lateinit var channelRows: LinearLayout
+    private val drawerBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = closeDrawer()
+    }
     private var channels: List<Channel> = emptyList()
     private var channelIndex = 0
     private var loadId = 0L
@@ -113,7 +120,50 @@ class MainActivity : ComponentActivity() {
         cover.addView(retry, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         screen.addView(webView)
         screen.addView(cover)
+        drawer = layoutInflater.inflate(R.layout.channel_drawer, screen, false)
+        channelRows = drawer.findViewById(R.id.channel_rows)
+        drawer.setOnClickListener { closeDrawer() }
+        drawer.isFocusable = false
+        screen.addView(drawer)
+        onBackPressedDispatcher.addCallback(this, drawerBack)
         setContentView(screen)
+    }
+
+    private fun openDrawer() {
+        if (channels.isEmpty()) return
+        channelRows.removeAllViews()
+        channels.forEachIndexed { index, channel ->
+            val row = layoutInflater.inflate(R.layout.channel_row, channelRows, false)
+            val current = index == channelIndex
+            row.findViewById<TextView>(R.id.channel_name).text = channel.name
+            row.findViewById<TextView>(R.id.channel_current_label).visibility = if (current) View.VISIBLE else View.GONE
+            row.contentDescription = if (current) getString(R.string.channel_current_description, channel.name) else channel.name
+            row.setOnClickListener {
+                closeDrawer()
+                if (index != channelIndex) {
+                    channelIndex = index
+                    openLivePage()
+                }
+            }
+            channelRows.addView(row)
+        }
+        webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        cover.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        drawer.visibility = View.VISIBLE
+        drawerBack.isEnabled = true
+        channelRows.getChildAt(channelIndex).requestFocus()
+    }
+
+    private fun closeDrawer() {
+        drawer.visibility = View.GONE
+        drawerBack.isEnabled = false
+        cover.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        if (!cover.isShown) webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        when {
+            retry.isShown -> retry.requestFocus()
+            cover.isShown -> cover.requestFocus()
+            else -> webView.requestFocus()
+        }
     }
 
     private fun loadChannels() {
@@ -186,24 +236,37 @@ class MainActivity : ComponentActivity() {
         if (ready) {
             cover.visibility = View.GONE
             webView.isFocusableInTouchMode = true
-            webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-            webView.requestFocus()
+            if (!drawer.isShown) {
+                webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                webView.requestFocus()
+            }
         } else {
             webView.loadUrl("about:blank")
             loading.visibility = View.GONE
             retry.visibility = View.VISIBLE
-            retry.requestFocus()
+            if (!drawer.isShown) retry.requestFocus()
         }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-            if (channels.size > 1 && event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
-                val step = if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
-                channelIndex = (channelIndex + step + channels.size) % channels.size
-                openLivePage()
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                if (!drawer.isShown) {
+                    openDrawer()
+                } else {
+                    val step = if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
+                    val focused = channelRows.indexOfChild(channelRows.focusedChild)
+                    val next = (focused + step + channels.size) % channels.size
+                    channelRows.getChildAt(next).requestFocus()
+                }
             }
             return true
+        }
+        if (drawer.isShown) {
+            return when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> true
+                else -> super.dispatchKeyEvent(event)
+            }
         }
         if (cover.isShown) return super.dispatchKeyEvent(event)
         val action = when (event.keyCode) {
@@ -226,6 +289,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        if (drawer.isShown) closeDrawer()
         ++loadId
         cover.removeCallbacks(loadTimeout)
         webView.loadUrl("about:blank")
