@@ -2,6 +2,7 @@ package com.jiehui555.demotv
 
 import android.annotation.SuppressLint
 import android.graphics.Color
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
@@ -68,6 +69,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var retry: Button
     private lateinit var drawer: View
     private lateinit var channelRows: LinearLayout
+    private lateinit var audioManager: AudioManager
     private val drawerBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = closeDrawer()
     }
@@ -79,6 +81,7 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        audioManager = getSystemService(AudioManager::class.java)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -267,21 +270,20 @@ class MainActivity : ComponentActivity() {
             }
             return true
         }
-        if (drawer.isShown) {
-            return event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+        if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                val adjust = if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    AudioManager.ADJUST_RAISE
+                } else {
+                    AudioManager.ADJUST_LOWER
+                }
+                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, adjust, AudioManager.FLAG_SHOW_UI)
+            }
+            return true
         }
-        if (cover.isShown) return false
-        val action = when (event.keyCode) {
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ->
-                "v.paused ? v.play() : v.pause()"
-            KeyEvent.KEYCODE_MEDIA_PLAY -> "v.play()"
-            KeyEvent.KEYCODE_MEDIA_PAUSE -> "v.pause()"
-            else -> return false
-        }
-        if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
-            webView.evaluateJavascript("(function(){var v=document.querySelector('#J_prismPlayer video'); if(v){ $action; }})()", null)
-        }
-        return true
+        if (drawer.isShown || cover.isShown) return false
+        // Swallow confirm on the playing page so the player cannot toggle pause.
+        return event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER
     }
 
     override fun onStart() {
