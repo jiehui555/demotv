@@ -117,6 +117,7 @@ class MainActivity : ComponentActivity() {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         retry = Button(this).apply {
+            isAllCaps = false
             visibility = View.GONE
             setOnClickListener { loadChannels() }
         }
