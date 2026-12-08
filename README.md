@@ -48,7 +48,7 @@ adb install -r app/build/outputs/apk/x86/debug/app-x86-debug.apk
 
 分成两个包是因为官方 omni 构件只含 armv7 / arm64 / x86_64 的原生库，x86 要换成单独构件；把 x86 原生库混进 omni 包会在启动时崩溃，所以两者各自出包。
 
-也可以直接在 Android Studio 中选择模拟器或设备运行 `app`。
+也可以直接在 Android Studio 中选择模拟器或设备运行 `app`。注意先在 **Build → Select Build Variant** 里选对 flavor：x86 模拟器选 `x86Debug`，真机（arm 盒子）选 `omniDebug`，否则会提示 APK 与设备架构不匹配。
 
 ## 自动构建
 
