@@ -1,0 +1,21 @@
+{
+  "manifest_version": 2,
+  "name": "demotv",
+  "version": "1.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "demotv@jiehui555"
+    }
+  },
+  "permissions": ["geckoViewAddons", "nativeMessaging", "nativeMessagingFromContent"],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://www.gdtv.cn/*"],
+      "js": ["player.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

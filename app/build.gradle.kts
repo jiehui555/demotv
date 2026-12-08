@@ -15,7 +15,19 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
+    }
 
+    // omni 构件缺 x86；x86 构件与 omni 的 omni.ja/类混用会在启动时崩溃，只能各自成包
+    flavorDimensions += "arch"
+    productFlavors {
+        create("omni") {
+            dimension = "arch"
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        }
+        create("x86") {
+            dimension = "arch"
+            ndk { abiFilters += "x86" }
+        }
     }
 
     buildTypes {
@@ -46,6 +58,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.tv.foundation)
     implementation(libs.androidx.tv.material)
+    "omniImplementation"(libs.geckoview)
+    "x86Implementation"(libs.geckoviewx86)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.test.manifest)

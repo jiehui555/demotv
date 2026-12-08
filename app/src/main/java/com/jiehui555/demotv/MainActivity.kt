@@ -1,6 +1,5 @@
 package com.jiehui555.demotv
 
-import android.annotation.SuppressLint
 import android.graphics.Color
 import android.media.AudioManager
 import android.net.Uri
@@ -9,11 +8,6 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -25,6 +19,13 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONObject
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebRequestError
 
 private class Channel(val name: String, val page: Uri) {
     fun matches(uri: Uri) = uri.scheme == page.scheme && uri.encodedAuthority == page.encodedAuthority &&
@@ -32,6 +33,10 @@ private class Channel(val name: String, val page: Uri) {
 }
 
 private const val PLAYER_TIMEOUT_MS = 30_000L
+private const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:144.0) Gecko/20100101 Firefox/144.0"
+private const val EXTENSION_URI = "resource://android/assets/extensions/demotv/"
+// GeckoView 内置原生消息通道的名称固定为 browser
+private const val MESSAGING_NAME = "browser"
 
 private val channels = listOf(
     Channel("广东卫视", "https://www.gdtv.cn/tvChannelDetail/43".toUri()),
@@ -41,7 +46,9 @@ private val channels = listOf(
 
 class MainActivity : ComponentActivity() {
     private lateinit var screen: FrameLayout
-    private lateinit var webView: WebView
+    private lateinit var geckoRuntime: GeckoRuntime
+    private lateinit var geckoSession: GeckoSession
+    private lateinit var geckoView: GeckoView
     private lateinit var cover: FrameLayout
     private lateinit var loading: TextView
     private lateinit var retry: Button
@@ -51,11 +58,64 @@ class MainActivity : ComponentActivity() {
     private val drawerBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = closeDrawer()
     }
+    private var currentChannel: Channel? = null
     private var channelIndex = 0
     private var loadId = 0L
+    private var extensionReady = false
+    private var started = false
     private val loadTimeout = Runnable { finishLoading(loadId, false) }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    private val navigationDelegate = object : GeckoSession.NavigationDelegate {
+        override fun onLoadRequest(
+            session: GeckoSession,
+            request: GeckoSession.NavigationDelegate.LoadRequest,
+        ): GeckoResult<AllowOrDeny>? {
+            val channel = currentChannel ?: return null
+            if (request.uri.startsWith("about:")) return null
+            if (channel.matches(request.uri.toUri())) return null
+            return GeckoResult.fromValue(AllowOrDeny.DENY)
+        }
+
+        override fun onLoadError(
+            session: GeckoSession,
+            uri: String?,
+            error: WebRequestError,
+        ): GeckoResult<String>? {
+            val channel = currentChannel
+            if (channel != null && uri != null && channel.matches(uri.toUri())) {
+                runOnUiThread { finishLoading(loadId, false) }
+            }
+            return null
+        }
+    }
+
+    private val permissionDelegate = object : GeckoSession.PermissionDelegate {
+        override fun onContentPermissionRequest(
+            session: GeckoSession,
+            perm: GeckoSession.PermissionDelegate.ContentPermission,
+        ): GeckoResult<Int> = GeckoResult.fromValue(
+            when (perm.permission) {
+                GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE,
+                GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE,
+                -> GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                else -> GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+            },
+        )
+    }
+
+    private val portDelegate = object : WebExtension.PortDelegate {
+        override fun onPortMessage(message: Any, port: WebExtension.Port) {
+            val json = message as? JSONObject ?: return
+            if (json.optBoolean("ready")) runOnUiThread { finishLoading(loadId, true) }
+        }
+    }
+
+    private val messageDelegate = object : WebExtension.MessageDelegate {
+        override fun onConnect(port: WebExtension.Port) {
+            port.setDelegate(portDelegate)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         audioManager = getSystemService(AudioManager::class.java)
@@ -70,21 +130,28 @@ class MainActivity : ComponentActivity() {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean =
                 handleRemoteKey(event) || super.dispatchKeyEvent(event)
         }.apply { setBackgroundColor(Color.BLACK) }
-        webView = WebView(this).apply {
+        geckoRuntime = GeckoRuntime.create(this)
+        geckoSession = GeckoSession()
+        geckoSession.settings.userAgentOverride = DESKTOP_UA
+        geckoSession.navigationDelegate = navigationDelegate
+        geckoSession.permissionDelegate = permissionDelegate
+        geckoSession.open(geckoRuntime)
+        geckoRuntime.webExtensionController.installBuiltIn(EXTENSION_URI).accept(
+            { extension ->
+                extension?.setMessageDelegate(messageDelegate, MESSAGING_NAME)
+                extensionReady = true
+                if (started) openLivePage()
+            },
+            { error ->
+                android.util.Log.w("demotv", "extension install failed", error)
+                extensionReady = true
+                if (started) openLivePage()
+            },
+        )
+        geckoView = GeckoView(this).apply {
             setBackgroundColor(Color.BLACK)
             isFocusableInTouchMode = true
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                mediaPlaybackRequiresUserGesture = false
-                // The mobile site redirects away from the TV channel player.
-                userAgentString = userAgentString.replaceBefore("AppleWebKit/", "Mozilla/5.0 (X11; Linux x86_64) ")
-                    .replace("Version/4.0 ", "").replace(" Mobile ", " ")
-                useWideViewPort = true
-                loadWithOverviewMode = true
-                allowFileAccess = false
-                allowContentAccess = false
-            }
+            setSession(geckoSession)
         }
         cover = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -103,7 +170,7 @@ class MainActivity : ComponentActivity() {
         }
         cover.addView(loading, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         cover.addView(retry, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-        screen.addView(webView)
+        screen.addView(geckoView)
         screen.addView(cover)
         drawer = layoutInflater.inflate(R.layout.channel_drawer, screen, false)
         channelRows = drawer.findViewById(R.id.channel_rows)
@@ -131,7 +198,7 @@ class MainActivity : ComponentActivity() {
             }
             channelRows.addView(row)
         }
-        webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        geckoView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         cover.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         drawer.visibility = View.VISIBLE
         drawerBack.isEnabled = true
@@ -142,11 +209,11 @@ class MainActivity : ComponentActivity() {
         drawer.visibility = View.GONE
         drawerBack.isEnabled = false
         cover.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-        if (!cover.isShown) webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        if (!cover.isShown) geckoView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         when {
             retry.isShown -> retry.requestFocus()
             cover.isShown -> cover.requestFocus()
-            else -> webView.requestFocus()
+            else -> geckoView.requestFocus()
         }
     }
 
@@ -154,48 +221,18 @@ class MainActivity : ComponentActivity() {
         val channel = channels[channelIndex]
         val channelName = channel.name
         val id = ++loadId
+        currentChannel = channel
         cover.removeCallbacks(loadTimeout)
         loading.text = getString(R.string.live_loading, channelName)
         retry.text = getString(R.string.live_retry, channelName)
         loading.visibility = View.VISIBLE
         retry.visibility = View.GONE
         cover.visibility = View.VISIBLE
-        webView.isFocusable = false
+        geckoView.isFocusable = false
         cover.requestFocus()
-        webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        webView.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                request.isForMainFrame && !channel.matches(request.url)
-
-            override fun onPageCommitVisible(view: WebView, url: String) {
-                if (channel.matches(url.toUri())) checkPlayer(id, channel)
-            }
-
-            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame && channel.matches(request.url)) finishLoading(id, false)
-            }
-
-            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                if (request.isForMainFrame && channel.matches(request.url)) finishLoading(id, false)
-            }
-        }
+        geckoView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         cover.postDelayed(loadTimeout, PLAYER_TIMEOUT_MS)
-        webView.loadUrl(channel.page.toString())
-    }
-
-    private fun checkPlayer(id: Long, channel: Channel) {
-        if (id != loadId) return
-        val expectedPage = JSONObject.quote(channel.page.toString())
-        webView.evaluateJavascript("(location.href.split('#')[0] === new URL($expectedPage).href.split('#')[0]) && $playerReady") { ready ->
-            if (id != loadId) return@evaluateJavascript
-            if (ready == "true") {
-                webView.postVisualStateCallback(id, object : WebView.VisualStateCallback() {
-                    override fun onComplete(requestId: Long) = finishLoading(requestId, true)
-                })
-            } else {
-                webView.postDelayed({ checkPlayer(id, channel) }, 150L)
-            }
-        }
+        geckoSession.loadUri(channel.page.toString())
     }
 
     private fun finishLoading(id: Long, ready: Boolean) {
@@ -204,13 +241,13 @@ class MainActivity : ComponentActivity() {
         cover.removeCallbacks(loadTimeout)
         if (ready) {
             cover.visibility = View.GONE
-            webView.isFocusableInTouchMode = true
+            geckoView.isFocusableInTouchMode = true
             if (!drawer.isShown) {
-                webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                webView.requestFocus()
+                geckoView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                geckoView.requestFocus()
             }
         } else {
-            webView.loadUrl("about:blank")
+            geckoSession.loadUri("about:blank")
             loading.visibility = View.GONE
             retry.visibility = View.VISIBLE
             if (!drawer.isShown) retry.requestFocus()
@@ -249,46 +286,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        webView.onResume()
-        openLivePage()
+        started = true
+        if (extensionReady) openLivePage()
     }
 
     override fun onStop() {
+        started = false
         if (drawer.isShown) closeDrawer()
         ++loadId
         cover.removeCallbacks(loadTimeout)
-        webView.loadUrl("about:blank")
-        webView.onPause()
+        geckoSession.loadUri("about:blank")
         super.onStop()
     }
 
     override fun onDestroy() {
-        screen.removeView(webView)
-        webView.destroy()
+        screen.removeView(geckoView)
+        geckoView.releaseSession()
+        geckoSession.close()
         super.onDestroy()
     }
 }
-
-private const val playerReady = """
-(function() {
-    if (!document.head) return false;
-    if (!document.getElementById('demotv-player-style')) {
-        var style = document.createElement('style');
-        style.id = 'demotv-player-style';
-        style.textContent = '#J_prismPlayer { position:fixed !important; top:0 !important; left:0 !important; width:100vw !important; height:100vh !important; z-index:2147483647 !important; background:black; }' +
-            '#J_prismPlayer video { width:100% !important; height:100% !important; object-fit:contain !important; }';
-        document.head.appendChild(style);
-    }
-    var video = document.querySelector('#J_prismPlayer video');
-    if (!video || video.paused || video.readyState < 2 || !video.videoWidth) return false;
-    var box = video.getBoundingClientRect();
-    if (Math.abs(box.left) > 1 || Math.abs(box.top) > 1 ||
-        Math.abs(box.width - innerWidth) > 1 || Math.abs(box.height - innerHeight) > 1) return false;
-    if (!video.requestVideoFrameCallback) return video.currentTime > 0;
-    if (video.demoTvFrameReady === undefined) {
-        video.demoTvFrameReady = false;
-        video.requestVideoFrameCallback(function() { video.demoTvFrameReady = true; });
-    }
-    return video.demoTvFrameReady;
-})();
-"""

@@ -2,7 +2,7 @@
 
 ![Build APK](https://github.com/jiehui555/demotv/actions/workflows/build.yml/badge.svg)
 
-一个用 WebView 包装网页直播的 Android TV 应用：打开即全屏播放直播，遥控器上下键弹出左侧频道抽屉，确认后才切换频道。
+一个用 GeckoView（Firefox 内核）包装网页直播的 Android TV 应用：打开即全屏播放直播，遥控器上下键弹出左侧频道抽屉，确认后才切换频道。
 
 <p align="center">
   <img src="docs/screenshots/playback.png" width="32%" alt="播放中">
@@ -13,8 +13,8 @@
 ## 特性
 
 - 启动即全屏播放，进入系统沉浸模式，加载期间显示黑色遮罩，避免先露出网页再切全屏的闪烁
-- 使用桌面版 UA 加载直播页，并注入样式让播放器铺满整个屏幕
-- 检测到真实首帧（视频已播放且铺满视口）后才移除遮罩
+- 使用桌面版 UA 加载直播页；内置的 WebExtension 把播放器铺满屏幕，隐藏页面其余内容，并自动开始播放
+- 检测到真实首帧（视频已播放且铺满可视区域）后才移除遮罩
 - 遥控器 ↑ / ↓ 在画面左侧弹出频道抽屉，循环浏览；确定键换台；返回键关闭抽屉，直播不中断
 - 播放画面中按确定键不做任何操作，避免误触网页播放器暂停
 - ← / → 调节系统媒体音量，并显示系统音量条
@@ -26,19 +26,33 @@
 - Android Studio（AGP 9.5.0，Kotlin 2.2.10）
 - minSdk 24，targetSdk 37
 - TV 模拟器或电视盒子（应用声明了 `LEANBACK_LAUNCHER`，同时保留普通桌面入口）
+- 浏览器内核使用 GeckoView 144（Mozilla 官方 maven 仓库），不依赖系统 WebView，因此 Android 7 等老系统上也能正常解码 H.264
+- 官方 omni 构件只含 armv7 / arm64 / x86_64，x86 由另一个构件单独打包，两者不能混用，所以按 flavor 分别出包
 
 ## 构建与安装
 
 ```bash
 ./gradlew :app:assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
+
+会生成两个 APK，按设备 CPU 架构选择：
+
+| 设备 | APK | 体积 |
+| --- | --- | --- |
+| arm64 / armv7 电视盒子，x86_64 设备 | `app/build/outputs/apk/omni/debug/app-omni-debug.apk` | 约 510MB |
+| x86 模拟器 / x86 设备 | `app/build/outputs/apk/x86/debug/app-x86-debug.apk` | 约 227MB |
+
+```bash
+adb install -r app/build/outputs/apk/x86/debug/app-x86-debug.apk
+```
+
+分成两个包是因为官方 omni 构件只含 armv7 / arm64 / x86_64 的原生库，x86 要换成单独构件；把 x86 原生库混进 omni 包会在启动时崩溃，所以两者各自出包。
 
 也可以直接在 Android Studio 中选择模拟器或设备运行 `app`。
 
 ## 自动构建
 
-推送到 GitHub 后，GitHub Actions 会自动构建 Debug APK（工作流见 [.github/workflows/build.yml](.github/workflows/build.yml)）。进入仓库的 Actions 页面，打开对应的运行记录，在 Artifacts 中下载 `demotv-debug-apk`。也可以在 Actions 页面手动触发一次构建。
+推送到 GitHub 后，GitHub Actions 会自动构建 Debug APK（工作流见 [.github/workflows/build.yml](.github/workflows/build.yml)）。进入仓库的 Actions 页面，打开对应的运行记录，在 Artifacts 中下载 `demotv-debug-apk`，里面有上面两个 APK。也可以在 Actions 页面手动触发一次构建。
 
 ## 修改频道
 
@@ -68,18 +82,21 @@ private val channels = listOf(
 
 ## 实现说明
 
-核心逻辑在 [MainActivity.kt](app/src/main/java/com/jiehui555/demotv/MainActivity.kt)：
+核心逻辑在 [MainActivity.kt](app/src/main/java/com/jiehui555/demotv/MainActivity.kt)，网页内的辅助逻辑在内置扩展 [player.js](app/src/main/assets/extensions/demotv/player.js)：
 
-- 遮罩保持到首帧就绪：每 150ms 轮询页面，确认目标视频存在、正在播放、尺寸铺满视口，且 `requestVideoFrameCallback` 已回调一次，再配合 `WebView.postVisualStateCallback` 移除遮罩
+- 授予网页自动播放权限，让直播页直接开始播放
+- 内置 WebExtension 在页面加载时注入：把播放器容器固定为可视区域大小、隐藏页面其余内容，检测到视频正在播放且已铺满后，通过原生消息通知应用移除遮罩
+- 页面有缩放时以 `visualViewport` 的实际尺寸修正播放器大小，避免底部露出页面背景
 - 主文档加载错误或超过 30 秒未就绪，显示重试按钮
 - 每次加载递增 `loadId`，旧页面的回调不会覆盖新状态
-- 切台或离开应用时把 WebView 置空并暂停，回到前台重新加载，避免后台继续占用资源
+- 切台或离开应用时把页面置为 `about:blank`，回到前台重新加载，避免后台继续占用资源
 - 遥控器按键在 Activity 根布局上统一处理；未处理的上键（↑ / ↓）不再交给系统默认焦点逻辑，避免穿透到网页
 
 ## 项目结构
 
 ```
 app/src/main/java/com/jiehui555/demotv/MainActivity.kt   # 播放、遮罩、抽屉、频道列表、按键处理
+app/src/main/assets/extensions/demotv/                   # 内置 WebExtension（全屏样式、自动播放、就绪通知）
 app/src/main/res/layout/channel_drawer.xml               # 左侧频道抽屉
 app/src/main/res/layout/channel_row.xml                  # 抽屉中的频道行
 app/src/main/res/values/strings.xml                      # 界面文案
