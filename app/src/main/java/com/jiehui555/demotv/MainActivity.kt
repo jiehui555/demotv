@@ -19,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -42,7 +43,7 @@ private class Channel(val name: String, val page: Uri) {
                         val entry = entries.getJSONObject(index)
                         val name = (entry.opt("name") as? String)?.trim().orEmpty()
                         val url = entry.opt("url") as? String ?: return emptyList()
-                        val page = Uri.parse(url.trim())
+                        val page = url.trim().toUri()
                         if (name.isEmpty() || page.scheme != "https" || page.host.isNullOrBlank() ||
                             page.userInfo != null || url.any { it.isWhitespace() || it == '\\' }) return emptyList()
                         add(Channel(name, page))
@@ -85,7 +86,10 @@ class MainActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
         }
 
-        screen = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        screen = object : FrameLayout(this) {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+                handleRemoteKey(event) || super.dispatchKeyEvent(event)
+        }.apply { setBackgroundColor(Color.BLACK) }
         webView = WebView(this).apply {
             setBackgroundColor(Color.BLACK)
             isFocusableInTouchMode = true
@@ -199,7 +203,7 @@ class MainActivity : ComponentActivity() {
                 request.isForMainFrame && !channel.matches(request.url)
 
             override fun onPageCommitVisible(view: WebView, url: String) {
-                if (channel.matches(Uri.parse(url))) checkPlayer(id, channel)
+                if (channel.matches(url.toUri())) checkPlayer(id, channel)
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -248,7 +252,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    private fun handleRemoteKey(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
             if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
                 if (!drawer.isShown) {
@@ -263,18 +267,15 @@ class MainActivity : ComponentActivity() {
             return true
         }
         if (drawer.isShown) {
-            return when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> true
-                else -> super.dispatchKeyEvent(event)
-            }
+            return event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
         }
-        if (cover.isShown) return super.dispatchKeyEvent(event)
+        if (cover.isShown) return false
         val action = when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ->
                 "v.paused ? v.play() : v.pause()"
             KeyEvent.KEYCODE_MEDIA_PLAY -> "v.play()"
             KeyEvent.KEYCODE_MEDIA_PAUSE -> "v.pause()"
-            else -> return super.dispatchKeyEvent(event)
+            else -> return false
         }
         if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
             webView.evaluateJavascript("(function(){var v=document.querySelector('#J_prismPlayer video'); if(v){ $action; }})()", null)
