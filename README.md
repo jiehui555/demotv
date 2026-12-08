@@ -1,5 +1,7 @@
 # demotv
 
+![Build APK](https://github.com/jiehui555/demotv/actions/workflows/build.yml/badge.svg)
+
 一个用 WebView 包装网页直播的 Android TV 应用：打开即全屏播放直播，遥控器上下键弹出左侧频道抽屉，确认后才切换频道。
 
 <p align="center">
@@ -32,6 +34,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 也可以直接在 Android Studio 中选择模拟器或设备运行 `app`。
+
+## 自动构建
+
+推送到 GitHub 后，GitHub Actions 会自动构建 Debug APK（工作流见 [.github/workflows/build.yml](.github/workflows/build.yml)）。进入仓库的 Actions 页面，打开对应的运行记录，在 Artifacts 中下载 `demotv-debug-apk`。也可以在 Actions 页面手动触发一次构建。
 
 ## 配置频道
 
