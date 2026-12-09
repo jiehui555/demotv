@@ -250,7 +250,7 @@ class MainActivity : ComponentActivity() {
         if (extensionReady) openLivePage()
     }
 
-    private fun openDrawer() {
+    private fun openDrawer(focusIndex: Int = channelIndex) {
         channelRows.removeAllViews()
         channels.forEachIndexed { index, channel ->
             val row = layoutInflater.inflate(R.layout.channel_row, channelRows, false)
@@ -268,7 +268,7 @@ class MainActivity : ComponentActivity() {
         cover.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         drawer.visibility = View.VISIBLE
         drawerBack.isEnabled = true
-        channelRows.getChildAt(channelIndex).requestFocus()
+        channelRows.getChildAt(focusIndex).requestFocus()
     }
 
     private fun closeDrawer() {
@@ -360,9 +360,13 @@ class MainActivity : ComponentActivity() {
         if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
             if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
                 val step = if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
-                val index = if (drawer.isShown) channelRows.indexOfChild(channelRows.focusedChild) else channelIndex
-                val next = (index + step + channels.size) % channels.size
-                if (drawer.isShown) channelRows.getChildAt(next).requestFocus() else switchChannel(next)
+                val next = (channelIndex + step + channels.size) % channels.size
+                if (drawer.isShown) {
+                    val index = channelRows.indexOfChild(channelRows.focusedChild)
+                    channelRows.getChildAt((index + step + channels.size) % channels.size).requestFocus()
+                } else {
+                    openDrawer(next)
+                }
             }
             return true
         }
@@ -381,7 +385,6 @@ class MainActivity : ComponentActivity() {
             event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
         ) {
             if (drawer.isShown || retry.isShown) return false
-            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) openDrawer()
             return true
         }
         return false
