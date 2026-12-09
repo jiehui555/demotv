@@ -4,11 +4,15 @@
     var reported = false;
     var stalled = false;
     var tracked = null;
+    var lastTime = null;
+    var lastProgressAt = 0;
     var STALL_MS = 15000;
 
     function trackFrames(video) {
         if (video === tracked) return;
         tracked = video;
+        lastTime = null;
+        lastProgressAt = Date.now();
         window.__demotvFrameAt = Date.now();
         if (!video.requestVideoFrameCallback) return;
         function onFrame() {
@@ -92,8 +96,17 @@
         browser.runtime.sendMessage({ stall: true });
     }
 
-    function checkStall() {
-        if (Date.now() - lastFrameAt() >= STALL_MS) reportStall();
+    function checkStall(video) {
+        var now = Date.now();
+        if (video.currentTime !== lastTime) {
+            lastTime = video.currentTime;
+            lastProgressAt = now;
+        }
+        var timeStale = now - lastProgressAt >= STALL_MS;
+        var framesStale = video.requestVideoFrameCallback
+            ? now - lastFrameAt() >= STALL_MS
+            : timeStale;
+        if (timeStale && framesStale) reportStall();
     }
 
     function tick() {
@@ -110,7 +123,7 @@
             if (reported) trackFrames(video);
             if (video.paused) tryPlay(video);
         }
-        if (reported && !stalled) checkStall();
+        if (reported && !stalled && video) checkStall(video);
         setTimeout(tick, 200);
     }
 
