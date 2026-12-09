@@ -47,6 +47,7 @@ private val channels = listOf(
     Channel("广东卫视", "https://www.gdtv.cn/tvChannelDetail/43".toUri()),
     Channel("广东珠江", "https://www.gdtv.cn/tvChannelDetail/44".toUri()),
     Channel("大湾区卫视", "https://www.gdtv.cn/tvChannelDetail/51".toUri()),
+    Channel("广东台经典剧", "https://www.gdtv.cn/tvChannelDetail/100".toUri()),
 )
 
 class MainActivity : ComponentActivity() {
