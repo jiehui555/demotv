@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="scrim">#8C000000</color>
+    <color name="surface_panel">#F21A1F26</color>
+    <color name="surface_card">#232A32</color>
+    <color name="surface_card_focused">#263E3A</color>
+    <color name="accent">#9BE0CF</color>
+    <color name="accent_container">#254C48</color>
+    <color name="text_primary">#F2F5F7</color>
+    <color name="text_secondary">#A7B2B9</color>
+</resources>

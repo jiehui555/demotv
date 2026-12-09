@@ -160,21 +160,21 @@ class MainActivity : ComponentActivity() {
             isFocusableInTouchMode = true
         }
         loading = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 22f
+            setTextColor(getColor(R.color.text_primary))
+            textSize = 20f
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         retry = Button(this).apply {
             isAllCaps = false
             visibility = View.GONE
             background = ContextCompat.getDrawable(this@MainActivity, R.drawable.retry_button_background)
-            setTextColor(Color.WHITE)
+            setTextColor(getColor(R.color.text_primary))
             textSize = 18f
             stateListAnimator = null
             minWidth = 0
             minHeight = 0
-            val padH = (28 * resources.displayMetrics.density).toInt()
-            val padV = (12 * resources.displayMetrics.density).toInt()
+            val padH = (32 * resources.displayMetrics.density).toInt()
+            val padV = (14 * resources.displayMetrics.density).toInt()
             setPadding(padH, padV, padH, padV)
             setOnClickListener { retryLoad() }
         }
