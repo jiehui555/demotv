@@ -5,6 +5,8 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -38,6 +40,7 @@ private class Channel(val name: String, val page: Uri) {
 }
 
 private const val PLAYER_TIMEOUT_MS = 30_000L
+private val AUTO_RETRY_DELAYS_MS = longArrayOf(5_000L, 15_000L, 30_000L)
 private const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:144.0) Gecko/20100101 Firefox/144.0"
 
 private val channels = listOf(
@@ -78,6 +81,22 @@ class MainActivity : ComponentActivity() {
     private var extensionInstalled = false
     private var started = false
     private val loadTimeout = Runnable { finishLoading(loadId, false) }
+    private var autoRetryIndex = 0
+    private val autoRetry = Runnable {
+        if (started && retry.isShown) retryLoad()
+    }
+    private val connectivityManager by lazy { getSystemService(ConnectivityManager::class.java) }
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            runOnUiThread {
+                if (started && retry.isShown) {
+                    autoRetryIndex = 0
+                    cover.removeCallbacks(autoRetry)
+                    retryLoad()
+                }
+            }
+        }
+    }
     private val playerReadyListener: (Long) -> Unit = { id -> finishLoading(id, true) }
     private val playerStallListener: () -> Unit = { recoverFromStall() }
     private val demotvApp: DemotvApplication get() = application as DemotvApplication
@@ -176,7 +195,10 @@ class MainActivity : ComponentActivity() {
             val padH = (32 * resources.displayMetrics.density).toInt()
             val padV = (14 * resources.displayMetrics.density).toInt()
             setPadding(padH, padV, padH, padV)
-            setOnClickListener { retryLoad() }
+            setOnClickListener {
+                autoRetryIndex = 0
+                retryLoad()
+            }
         }
         cover.addView(loading, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         cover.addView(retry, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
@@ -247,6 +269,7 @@ class MainActivity : ComponentActivity() {
     private fun switchChannel(index: Int) {
         if (index == channelIndex) return
         channelIndex = index
+        autoRetryIndex = 0
         if (extensionReady) openLivePage()
     }
 
@@ -294,6 +317,7 @@ class MainActivity : ComponentActivity() {
         currentChannel = channel
         demotvApp.beginPlayerLoad(id)
         cover.removeCallbacks(loadTimeout)
+        cover.removeCallbacks(autoRetry)
         loading.text = getString(R.string.live_loading, channelName)
         retry.text = getString(R.string.live_retry, channelName)
         loading.visibility = View.VISIBLE
@@ -338,12 +362,17 @@ class MainActivity : ComponentActivity() {
         cover.visibility = View.VISIBLE
         geckoView.isFocusable = false
         if (!drawer.isShown) retry.requestFocus()
+        cover.removeCallbacks(autoRetry)
+        if (autoRetryIndex < AUTO_RETRY_DELAYS_MS.size) {
+            cover.postDelayed(autoRetry, AUTO_RETRY_DELAYS_MS[autoRetryIndex++])
+        }
     }
 
     private fun finishLoading(id: Long, ready: Boolean) {
         if (id != loadId) return
         if (ready) {
             ++loadId
+            autoRetryIndex = 0
             cover.removeCallbacks(loadTimeout)
             cover.visibility = View.GONE
             geckoView.isFocusableInTouchMode = true
@@ -393,11 +422,14 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         started = true
+        connectivityManager.registerDefaultNetworkCallback(networkCallback)
         if (extensionReady) openLivePage()
     }
 
     override fun onStop() {
         started = false
+        connectivityManager.unregisterNetworkCallback(networkCallback)
+        cover.removeCallbacks(autoRetry)
         if (drawer.isShown) closeDrawer()
         ++loadId
         cover.removeCallbacks(loadTimeout)
