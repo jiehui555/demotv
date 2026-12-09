@@ -1,11 +1,16 @@
 package com.jiehui555.demotv
 
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Rect
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -19,6 +24,7 @@ import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlin.math.abs
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
@@ -51,6 +57,17 @@ class MainActivity : ComponentActivity() {
     private lateinit var drawer: View
     private lateinit var channelRows: LinearLayout
     private lateinit var audioManager: AudioManager
+    private val touchDevice: Boolean by lazy {
+        resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK !=
+            Configuration.UI_MODE_TYPE_TELEVISION &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+    }
+    private val edgeWidthPx: Int by lazy { (32 * resources.displayMetrics.density).toInt() }
+    private val volumeStepPx: Float by lazy { 24 * resources.displayMetrics.density }
+    private var touchDownX = 0f
+    private var touchDownY = 0f
+    private var volumeSteps = 0
+    private var touchConsumed = false
     private val drawerBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = closeDrawer()
     }
@@ -172,6 +189,59 @@ class MainActivity : ComponentActivity() {
         screen.addView(drawer)
         onBackPressedDispatcher.addCallback(this, drawerBack)
         setContentView(screen)
+        if (touchDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            screen.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                v.systemGestureExclusionRects = listOf(Rect(0, 0, edgeWidthPx, v.height))
+            }
+        }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (touchDevice) {
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) touchConsumed = false
+            if (touchConsumed) {
+                if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    touchConsumed = false
+                }
+                return true
+            }
+            if (!drawer.isShown && !retry.isShown) {
+                handleTouch(ev)
+                return true
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun handleTouch(ev: MotionEvent) {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                touchDownX = ev.x
+                touchDownY = ev.y
+                volumeSteps = 0
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = ev.x - touchDownX
+                val dy = ev.y - touchDownY
+                if (touchDownX <= edgeWidthPx && dx > edgeWidthPx && dx > abs(dy)) {
+                    touchConsumed = true
+                    openDrawer()
+                } else if (abs(dy) > abs(dx)) {
+                    val steps = ((touchDownY - ev.y) / volumeStepPx).toInt()
+                    val delta = steps - volumeSteps
+                    if (delta != 0) {
+                        repeat(abs(delta)) {
+                            audioManager.adjustStreamVolume(
+                                AudioManager.STREAM_MUSIC,
+                                if (delta > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+                                AudioManager.FLAG_SHOW_UI,
+                            )
+                        }
+                        volumeSteps = steps
+                    }
+                }
+            }
+        }
     }
 
     private fun switchChannel(index: Int) {
