@@ -3,6 +3,7 @@
 /.kotlin/
 /.idea/deploymentTargetSelector.xml
 /.idea/deviceManager.xml
+/.idea/deviceHardwareInput.xml
 /local.properties
 /.idea/caches
 /.idea/libraries
